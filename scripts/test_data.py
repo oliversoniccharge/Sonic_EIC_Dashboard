@@ -33,6 +33,16 @@ class MeterTests(unittest.TestCase):
         self.assertEqual(r['quality'][2:5], ['E'] * 3)
         self.assertEqual(r['quality'][5], 'A')
 
+    def test_reversed_quality_range_excludes_only_affected_day(self):
+        bad = sample([1] * 48).replace('900', '400,2,1,S,,\n900')
+        good = sample([2] * 48).replace('20260831', '20260901')
+        warnings = []
+        rows = parse_nem12(bad + good, warnings)
+        self.assertEqual([r['date'] for r in rows], ['20260901'])
+        self.assertEqual(len(warnings), 1)
+        with self.assertRaises(ValueError):
+            parse_nem12(bad.replace('400,2,1', '400,2,49') + good, [])
+
     def test_bad_rows_rejected(self):
         with self.assertRaises(ValueError):
             parse_nem12(sample([1] * 4))
@@ -49,6 +59,11 @@ class MeterTests(unittest.TestCase):
         self.assertEqual(r['consumption'], 2820)
         self.assertEqual(r['start'], '20260602')
         self.assertEqual(r['end'], '20260727')
+
+        initial = text.splitlines()[1].replace('806,20260602000000,A', ',,').replace(',2820,KWH', ',,KWH')
+        warnings = []
+        self.assertEqual(parse_nem13(text.replace('900', initial + '\n900'), warnings), [r])
+        self.assertEqual(len(warnings), 1)
 
     def test_standing_data_only_exports_address_fields(self):
         rows = parse_standing('<aseXML><SingleNMIStandingData><NMI>8000000000</NMI><Address><HouseNumber>1</HouseNumber><StreetName>TEST</StreetName><StreetType>RD</StreetType><SuburbOrPlaceOrLocality>Perth</SuburbOrPlaceOrLocality></Address><Password>not-for-export</Password></SingleNMIStandingData></aseXML>')

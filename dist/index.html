@@ -41,14 +41,15 @@
           </p>
         </div>
         <div class="sync">
-          <span class="sync-label" id="syncStatus"
-            >Checking data collection</span
-          ><strong id="lastSync">Loading…</strong
+          <span class="sync-label">Dashboard data updated</span
+          ><strong id="dataUpdated">Loading…</strong
+          ><small id="lastEmailCheck"></small
           ><small id="syncDetail"
             >Daily email collection · Australia/Perth</small
           >
         </div>
       </section>
+      <p id="collectionNotice" class="data-note" role="status" hidden></p>
       <p id="error" role="alert" hidden></p>
       <section class="workspace">
         <aside>
@@ -98,7 +99,7 @@
               <small id="peakDate" title="First occurrence within the selected date range">—</small>
             </article>
             <article>
-              <span>Latest reading</span
+              <span>Latest available reading</span
               ><strong id="latest" class="date-value">—</strong
               ><small id="coverage">Awaiting readings</small>
             </article>

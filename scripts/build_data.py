@@ -25,7 +25,7 @@ def canonical_nmi(value):
     return value[:10]
 
 
-def parse_nem12(text):
+def parse_nem12(text, warnings=None):
     rows = csv.reader(io.StringIO(text))
     channel, last, created = None, None, ''
     output = []
@@ -67,6 +67,11 @@ def parse_nem12(text):
         elif f[0] == '400' and last:
             start, end = int(f[1]), int(f[2])
             if not 1 <= start <= end <= len(last['values']):
+                if warnings is not None and 1 <= end < start <= len(last['values']):
+                    warnings.append(f'Skipped interval day with reversed quality range at line {line}')
+                    output.pop()
+                    last = None
+                    continue
                 raise ValueError('Invalid quality interval range')
             last['quality'][start - 1:end] = [f[3] or '?'] * (end - start + 1)
     if not output:
@@ -74,20 +79,25 @@ def parse_nem12(text):
     return output
 
 
-def parse_nem13(text):
+def parse_nem13(text, warnings=None):
     result = []
-    for f in csv.reader(io.StringIO(text)):
+    for line, f in enumerate(csv.reader(io.StringIO(text)), 1):
         if not f or f[0] != '250':
             continue
         if len(f) < 23:
             raise ValueError('Truncated NEM13 record')
         start, end = f[9][:8], f[14][:8]
-        datetime.strptime(start, '%Y%m%d'); datetime.strptime(end, '%Y%m%d')
+        nmi = canonical_nmi(f[1])
+        datetime.strptime(end, '%Y%m%d')
+        if warnings is not None and f[13] and not any(f[i].strip() for i in (8, 9, 18)):
+            warnings.append(f'Skipped register reading without a consumption period at line {line}')
+            continue
+        datetime.strptime(start, '%Y%m%d')
         # NEM13 carries measured consumption for a read period, not interval demand.
         consumption = float(f[18])
         if not math.isfinite(consumption):
             raise ValueError('Non-finite accumulated consumption')
-        result.append({'nmi': canonical_nmi(f[1]), 'suffix': f[4], 'register': f[3], 'meter': f[6], 'direction': f[7], 'start': start, 'end': end, 'start_read': f[8], 'end_read': f[13], 'consumption': consumption, 'unit': f[19].upper(), 'quality': f[15], 'updated': f[21]})
+        result.append({'nmi': nmi, 'suffix': f[4], 'register': f[3], 'meter': f[6], 'direction': f[7], 'start': start, 'end': end, 'start_read': f[8], 'end_read': f[13], 'consumption': consumption, 'unit': f[19].upper(), 'quality': f[15], 'updated': f[21]})
     if not result:
         raise ValueError('No NEM13 accumulated readings')
     return result
@@ -133,7 +143,7 @@ def build():
     state = json.loads(state_path.read_text()) if state_path.exists() else {'attachments': {}}
     overrides_path = PRIVATE / 'site-names.json'
     overrides = json.loads(overrides_path.read_text()) if overrides_path.exists() else {}
-    sites, errors, seen = {}, [], set()
+    sites, errors, warnings, seen = {}, [], [], set()
     def get_site(nmi):
         return sites.setdefault(nmi, {'nmi': nmi, 'name': 'NMI ' + nmi, 'address': '', 'channels': {}, 'accumulated': {}, 'sources': [], 'standing_rank': ''})
     entries = sorted(state['attachments'].values(), key=lambda e: (e['received'], e['sha256']))
@@ -146,9 +156,10 @@ def build():
             for filename, content in files(raw, entry['filename']):
                 text = decode(content).strip()
                 touched = set()
+                file_warnings = []
                 if text.startswith('100,NEM12,'):
-                    # Parse the entire attachment before applying any rows (file-level atomicity).
-                    for r in parse_nem12(text):
+                    # Validate the entire file before merging its usable rows.
+                    for r in parse_nem12(text, file_warnings):
                         nmi = r['nmi']; s = get_site(nmi); touched.add(nmi)
                         key = '|'.join(str(r[k]) for k in ['meter', 'register', 'suffix', 'unit', 'interval'])
                         ch = s['channels'].setdefault(key, {k: r[k] for k in ['meter', 'register', 'suffix', 'unit', 'interval']} | {'days': {}})
@@ -157,7 +168,7 @@ def build():
                         if old is None or rank > old['_rank']:
                             ch['days'][r['date']] = {'values': r['values'], 'quality': r['quality'], 'updated': r['updated'], '_rank': rank}
                 elif text.startswith('100,NEM13,'):
-                    for r in parse_nem13(text):
+                    for r in parse_nem13(text, file_warnings):
                         s = get_site(r['nmi']); touched.add(r['nmi'])
                         key = '|'.join(r[k] for k in ['meter', 'register', 'suffix', 'start', 'end'])
                         rank = [r['updated'], entry['received']]
@@ -172,6 +183,7 @@ def build():
                     raise ValueError('Unsupported file format; retained for review')
                 for nmi in touched:
                     get_site(nmi)['sources'].append({'filename': filename, 'received': entry['received'], 'sha256': entry['sha256']})
+                warnings.extend({'filename': filename, 'reason': warning} for warning in file_warnings)
         except Exception as exc:
             errors.append({'filename': entry['filename'], 'reason': str(exc)})
     catalog = []
@@ -194,16 +206,18 @@ def build():
             s['name'] = s['name'] + (', ' + s.get('suburb', '').title() if s.get('suburb') else '')
         save_json(ROOT / 'dist/data/sites' / (nmi + '.json'), s)
         catalog.append({k: s[k] for k in ['nmi', 'name', 'address', 'first', 'latest']} | {'registers': len(s['channels']), 'files': len(s['sources']), 'accumulated': len(s['accumulated'])})
-    sync = {'lastSuccess': state.get('last_success'), 'lastAttempt': state.get('last_attempt'), 'errors': state.get('errors', []) + errors, 'schedule': state.get('schedule', 'Daily email collection · Australia/Perth'), 'attachments': len(state['attachments']), 'backfillRemaining': state.get('backfill_remaining', 0)}
+    sync = {'lastSuccess': state.get('last_success'), 'lastAttempt': state.get('last_attempt'), 'errors': state.get('errors', []) + errors, 'validationWarnings': warnings, 'schedule': state.get('schedule', 'Daily email collection · Australia/Perth'), 'attachments': len(state['attachments']), 'backfillRemaining': state.get('backfill_remaining', 0)}
     catalog.sort(key=lambda s: s['name'].lower())
-    save_json(ROOT / 'dist/data/catalog.json', {'generated': datetime.now(timezone.utc).isoformat(), 'sync': sync, 'sites': catalog})
-    save_json(PRIVATE / 'build-report.json', {'sites': len(sites), 'unique_files': len(seen), 'errors': errors})
-    print(json.dumps({'sites': len(sites), 'unique_files': len(seen), 'errors': errors}))
+    built_at = datetime.now(timezone.utc).isoformat()
+    save_json(ROOT / 'dist/data/catalog.json', {'generated': built_at, 'sync': sync, 'sites': catalog})
+    report = {'sites': len(sites), 'unique_files': len(seen), 'errors': errors, 'warnings': warnings}
+    save_json(PRIVATE / 'build-report.json', report)
+    print(json.dumps(report))
     if errors:
         raise SystemExit(1)
     # Public source marker only; customer data remains ignored. Each private
     # dataset publish is tied to a distinct, reproducible source revision.
-    save_json(ROOT / 'dist/version.json', {'built_at': datetime.now(timezone.utc).isoformat()})
+    save_json(ROOT / 'dist/version.json', {'built_at': built_at})
 
 
 if __name__ == '__main__':

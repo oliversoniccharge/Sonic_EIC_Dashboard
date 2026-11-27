@@ -166,8 +166,9 @@ h3 {
   font-size: 16px;
 }
 .sync small {
+  display: block;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 14px;
 }
 .workspace {
   display: grid;

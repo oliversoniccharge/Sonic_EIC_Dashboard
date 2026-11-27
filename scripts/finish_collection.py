@@ -1,7 +1,7 @@
 """Record a fully checked mailbox window without hiding historical backfill."""
 import argparse
 import json
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from sync_mail import PRIVATE, save_json
 
@@ -18,7 +18,7 @@ def finish(checked_at, required_plan):
     backfill_path = PRIVATE / 'backfill-plan.json'
     backfill = json.loads(backfill_path.read_text())['selected_messages'] if backfill_path.exists() else []
     remaining = sum(m['id'] not in done for m in backfill)
-    state.update(last_success=checked_at, last_attempt=datetime.now(timezone.utc).isoformat(), errors=[], backfill_remaining=remaining,
+    state.update(last_success=checked_at, last_attempt=checked_at, errors=[], backfill_remaining=remaining,
                  schedule='Daily at 6:00 am AWST · Western Power email attachments')
     save_json(state_path, state)
     print(json.dumps({'checked': checked_at, 'attachments': len(state['attachments']), 'backfill_remaining': remaining}))

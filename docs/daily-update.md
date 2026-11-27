@@ -24,7 +24,9 @@ python scripts/test_data.py
 node --test scripts/test_meter.mjs
 ```
 
-The finish script confirms required messages exist and updates the remaining historical count. Do not use it to suppress an attachment/page error. A build failure means **do not publish**; preserve the last good hosted version and diagnose the private build report. Raw malformed files remain available for review.
+The finish script confirms required messages exist and updates the remaining historical count. Do not use it to suppress an attachment or page error. A build failure means **do not publish**. Preserve the last good hosted version and diagnose the private build report.
+
+The build report records warnings for two exclusions that can be isolated to a single record. A reversed NEM12 quality range excludes that register's affected day, so a valid reading from another export can still supply the day. A NEM13 current reading without a previous reading or consumption quantity supplies no consumption period. The dashboard shows the number of excluded records and the raw files remain available for review.
 
 ## Private publication
 

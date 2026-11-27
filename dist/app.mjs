@@ -2,6 +2,11 @@ import { analyse, isoDate } from "./meter.mjs";
 import { renderAccumulated, downloadPeriods } from "./accumulated.mjs";
 const $ = (id) => document.getElementById(id);
 const fmt = new Intl.NumberFormat("en-AU", { maximumFractionDigits: 1 });
+const perthTime = new Intl.DateTimeFormat("en-AU", {
+  timeZone: "Australia/Perth",
+  dateStyle: "medium",
+  timeStyle: "short",
+});
 let catalog,
   site,
   current = "",
@@ -284,27 +289,26 @@ async function init() {
   try {
     catalog = await json("data/catalog.json");
     $("siteCount").textContent = catalog.sites.length;
-    $("syncStatus").textContent = catalog.sync.errors?.length
-      ? "Collection needs attention"
-      : catalog.sync.lastSuccess
-        ? "Email collection checked"
-        : "Initial collection in progress";
-    $("lastSync").textContent = catalog.sync.lastSuccess
-      ? new Date(catalog.sync.lastSuccess).toLocaleString("en-AU", {
-          timeZone: "Australia/Perth",
-          dateStyle: "medium",
-          timeStyle: "short",
-        }) + " AWST"
-      : "Not completed yet";
+    $("dataUpdated").textContent = catalog.generated
+      ? perthTime.format(new Date(catalog.generated)) + " AWST"
+      : "Update time unavailable";
+    const lastCheck = catalog.sync.lastAttempt || catalog.sync.lastSuccess;
+    $("lastEmailCheck").textContent = lastCheck
+      ? `Last email check · ${perthTime.format(new Date(lastCheck))} AWST`
+      : "First email check pending";
     $("syncDetail").textContent =
       (catalog.sync.schedule || "Daily email collection · Australia/Perth") +
       (catalog.sync.backfillRemaining
         ? ` · ${catalog.sync.backfillRemaining} historical files queued`
         : "");
+    const notices = [];
     if (catalog.sync.errors?.length)
-      error(
-        "Some files need attention. Previously collected readings are still available.",
-      );
+      notices.push("Some meter files still need attention.");
+    const excluded = catalog.sync.validationWarnings?.length;
+    if (excluded)
+      notices.push(`Validation excluded ${excluded} incomplete or invalid meter ${excluded === 1 ? "record" : "records"}.`);
+    $("collectionNotice").textContent = notices.join(" ");
+    $("collectionNotice").hidden = notices.length === 0;
     renderSites();
     const requested = new URLSearchParams(location.search).get("site");
     if (catalog.sites.length)
